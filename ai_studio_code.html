@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SINORE - Escape Room Espacial ABAE</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #000; color: #fff; }
+        canvas { display: block; }
+
+        /* UI Overlays */
+        #ui-layer {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+        }
+
+        .panel {
+            background: rgba(0, 20, 40, 0.9);
+            border: 2px solid #00d4ff;
+            border-radius: 10px;
+            padding: 20px;
+            pointer-events: auto;
+            max-width: 600px;
+            text-align: center;
+            display: none;
+            box-shadow: 0 0 20px rgba(0, 212, 255, 0.5);
+        }
+
+        h1 { color: #00d4ff; margin-top: 0; }
+        button {
+            background: #00d4ff; color: #000; border: none; padding: 10px 20px;
+            margin: 10px; cursor: pointer; font-weight: bold; border-radius: 5px;
+            transition: 0.3s;
+        }
+        button:hover { background: #fff; transform: scale(1.05); }
+
+        /* Retícula central */
+        #crosshair {
+            width: 10px; height: 10px;
+            border: 2px solid rgba(255, 255, 255, 0.5);
+            border-radius: 50%;
+            pointer-events: none;
+        }
+
+        /* Instrucciones pantalla inicial */
+        #welcome-screen { display: block; }
+
+        /* Puzzles */
+        .option-btn { display: block; width: 100%; margin: 5px 0; text-align: left; }
+        .step-item { 
+            background: #003366; padding: 8px; margin: 5px; 
+            cursor: pointer; border: 1px solid #00d4ff; font-size: 14px;
+        }
+
+        /* Notificaciones */
+        #msg {
+            position: absolute; bottom: 20px; left: 50%;
+            transform: translateX(-50%); background: rgba(0,0,0,0.7);
+            padding: 10px 20px; border-radius: 20px; display: none;
+        }
+
+        #inventory {
+            position: absolute; top: 20px; right: 20px;
+            background: rgba(0, 40, 80, 0.8); padding: 10px; border: 1px solid #00d4ff;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div id="crosshair"></div>
+
+        <!-- Pantalla de Bienvenida -->
+        <div id="welcome-screen" class="panel">
+            <h1>MISIÓN: ESTÁNDAR SINORE</h1>
+            <p>Bienvenido a la Sala de Control de la <b>ABAE</b>.<br>Un error en el sistema de seguridad ha bloqueado la puerta principal.</p>
+            <p>Debes validar los protocolos del <b>Sistema de Normalización y Regulación Espacial (SINORE)</b> para restablecer el acceso.</p>
+            <hr>
+            <p><small>Controles: <b>WASD</b> para moverte | <b>MOUSE</b> para mirar | <b>CLIC</b> para interactuar</small></p>
+            <button onclick="startGame()">INICIAR PROTOCOLO</button>
+        </div>
+
+        <!-- Puzzle 1: Preguntas -->
+        <div id="puzzle1" class="panel">
+            <h2 id="p1-title">Puerta del Conocimiento</h2>
+            <p id="p1-question"></p>
+            <div id="p1-options"></div>
+        </div>
+
+        <!-- Puzzle 2: Jerarquía -->
+        <div id="puzzle2" class="panel">
+            <h2>Cuadro de Mandos: Disciplinas</h2>
+            <p>Asigna las 4 ramas principales a sus puestos de control:</p>
+            <div id="p2-slots" style="display: flex; justify-content: space-around; margin-bottom: 20px;">
+                <div style="border: 2px dashed #00d4ff; padding: 10px; min-width: 80px;" id="slot-0" onclick="placeItem(0)">?</div>
+                <div style="border: 2px dashed #00d4ff; padding: 10px; min-width: 80px;" id="slot-1" onclick="placeItem(1)">?</div>
+                <div style="border: 2px dashed #00d4ff; padding: 10px; min-width: 80px;" id="slot-2" onclick="placeItem(2)">?</div>
+                <div style="border: 2px dashed #00d4ff; padding: 10px; min-width: 80px;" id="slot-3" onclick="placeItem(3)">?</div>
+            </div>
+            <div id="p2-items"></div>
+            <p><small>Haz clic en una rama y luego en un espacio vacío.</small></p>
+        </div>
+
+        <!-- Puzzle 3: Adaptación -->
+        <div id="puzzle3" class="panel">
+            <h2>Proceso de Adaptación</h2>
+            <p>Ordena los 7 pasos correctamente (Haz clic para intercambiar):</p>
+            <div id="p3-list"></div>
+            <button onclick="checkPuzzle3()" style="margin-top:15px">VERIFICAR SECUENCIA</button>
+        </div>
+
+        <!-- Pantalla Final -->
+        <div id="win-screen" class="panel">
+            <h1 style="color: #00ff88;">¡SISTEMA RESTABLECIDO!</h1>
+            <p>Has demostrado un conocimiento avanzado de los estándares SINORE de la ABAE.</p>
+            <p>La puerta principal está abierta.</p>
+            <button onclick="location.reload()">REINICIAR</button>
+        </div>
+    </div>
+
+    <div id="msg"></div>
+    <div id="inventory">Objetos: <span id="inv-list">Ninguno</span></div>
+
+    <!-- Carga de Three.js -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/0.158.0/three.min.js"></script>
+
+    <script>
+        let scene, camera, renderer, clock, controls;
+        let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
+        let raycaster = new THREE.Raycaster();
+        let mouse = new THREE.Vector2();
+        let isLocked = false;
+        let gameState = { p1Done: false, p2Done: false, p3Done: false, hasCard: false };
+
+        // Datos del SINORE (Extraídos del TXT)
+        const SINORE_DATA = {
+            branches: ["Gestión de proyectos", "Ingeniería", "Aseguramiento de la calidad", "Sostenibilidad"],
+            steps: [
+                "Identificación de las características del proyecto",
+                "Análisis de características e identificación de riesgos",
+                "Selección de estándares SINORE aplicables",
+                "Selección de requisitos de las normas aplicables",
+                "Cumplimiento de requisitos",
+                "Armonización de requisitos",
+                "Documentación de la aplicabilidad"
+            ]
+        };
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x00050a);
+            scene.fog = new THREE.FogExp2(0x00050a, 0.1);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            clock = new THREE.Clock();
+
+            // Luces
+            const ambient = new THREE.AmbientLight(0x404040, 2);
+            scene.add(ambient);
+            const pointLight = new THREE.PointLight(0x00d4ff, 1, 20);
+            pointLight.position.set(0, 3, 0);
+            scene.add(pointLight);
+
+            // Habitación (Caja invertida)
+            const roomGeo = new THREE.BoxGeometry(10, 5, 15);
+            const roomMat = new THREE.MeshStandardMaterial({ 
+                color: 0x222222, 
+                side: THREE.BackSide,
+                metalness: 0.8,
+                roughness: 0.2
+            });
+            const room = new THREE.Mesh(roomGeo, roomMat);
+            scene.add(room);
+
+            // Decoración: Paneles y Ventana
+            createPanels();
+            createSpaceWindow();
+
+            // Objetos Interactivos
+            createInteractiveObject(new THREE.Vector3(-4, 0, -2), 0x00d4ff, "Terminal de Preguntas", "p1");
+            createInteractiveObject(new THREE.Vector3(4, 0, 0), 0xffff00, "Cuadro de Mandos", "p2");
+            createInteractiveObject(new THREE.Vector3(0, 0, -6), 0x00ff00, "Pantalla de Puerta", "p3");
+
+            camera.position.set(0, 1.6, 5);
+
+            // Eventos
+            window.addEventListener('resize', onWindowResize);
+            document.addEventListener('keydown', onKeyDown);
+            document.addEventListener('keyup', onKeyUp);
+            document.addEventListener('mousedown', onMouseDown);
+
+            animate();
+        }
+
+        function createPanels() {
+            const grid = new THREE.GridHelper(20, 20, 0x00d4ff, 0x002233);
+            grid.position.y = -2.4;
+            scene.add(grid);
+        }
+
+        function createSpaceWindow() {
+            const winGeo = new THREE.PlaneGeometry(6, 3);
+            const winMat = new THREE.MeshBasicMaterial({ color: 0x000011 });
+            const win = new THREE.Mesh(winGeo, winMat);
+            win.position.set(0, 1.5, -7.4);
+            scene.add(win);
+
+            // Estrellas simples
+            for(let i=0; i<50; i++) {
+                const star = new THREE.Mesh(new THREE.SphereGeometry(0.02), new THREE.MeshBasicMaterial({color: 0xffffff}));
+                star.position.set(Math.random()*5-2.5, Math.random()*2.5+0.5, -7.3);
+                scene.add(star);
+            }
+        }
+
+        function createInteractiveObject(pos, color, name, id) {
+            const geo = new THREE.BoxGeometry(0.8, 1.5, 0.8);
+            const mat = new THREE.MeshStandardMaterial({ color: color, emissive: color, emissiveIntensity: 0.5 });
+            const obj = new THREE.Mesh(geo, mat);
+            obj.position.copy(pos);
+            obj.userData = { id: id, name: name };
+            scene.add(obj);
+
+            // Etiqueta flotante sencilla
+            const canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d');
+            context.fillStyle = 'white';
+            context.font = '40px Arial';
+            context.fillText(name, 0, 50);
+            const texture = new THREE.CanvasTexture(canvas);
+            const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture }));
+            sprite.position.set(pos.x, pos.y + 1.2, pos.z);
+            sprite.scale.set(1.5, 0.75, 1);
+            scene.add(sprite);
+        }
+
+        function onMouseDown() {
+            if (!isLocked) return;
+            raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+            const intersects = raycaster.intersectObjects(scene.children);
+
+            for (let intersect of intersects) {
+                if (intersect.object.userData.id) {
+                    handleInteraction(intersect.object.userData.id);
+                    break;
+                }
+            }
+        }
+
+        function handleInteraction(id) {
+            unlockPointer();
+            if (id === "p1") {
+                if (gameState.p1Done) showMsg("Ya has completado este terminal.");
+                else startPuzzle1();
+            } else if (id === "p2") {
+                if (!gameState.hasCard) showMsg("Necesitas una tarjeta de acceso (Completa el Terminal de Preguntas).");
+                else if (gameState.p2Done) showMsg("Cuadro de mandos configurado.");
+                else startPuzzle2();
+            } else if (id === "p3") {
+                if (!gameState.p2Done) showMsg("El sistema está bloqueado. Revisa el cuadro de mandos.");
+                else startPuzzle3();
+            }
+        }
+
+        // --- LÓGICA DE PUZZLES ---
+
+        // PUZZLE 1
+        let p1Step = 0;
+        const p1Questions = [
+            { q: "¿Cuáles son las 4 ramas del SINORE?", a: ["Gestión, Ingeniería, Calidad, Sostenibilidad", "Investigación, Diseño, Vuelo, Soporte", "Nacional, Internacional, Espacial, Civil"], c: 0 },
+            { q: "¿Qué significan las siglas NT y ME en SINORE?", a: ["Nivel Técnico / Modo Espacial", "Norma Técnica / Memorando Técnico", "Núcleo Terrestre / Medición Estándar"], c: 1 },
+            { q: "¿Cuál disciplina NO es de Aseguramiento de Calidad?", a: ["Seguridad", "Componentes EEE", "Mecánica Celeste"], c: 2 }
+        ];
+
+        function startPuzzle1() {
+            document.getElementById('puzzle1').style.display = 'block';
+            showP1Question();
+        }
+
+        function showP1Question() {
+            const q = p1Questions[p1Step];
+            document.getElementById('p1-question').innerText = q.q;
+            const container = document.getElementById('p1-options');
+            container.innerHTML = '';
+            q.a.forEach((opt, i) => {
+                const btn = document.createElement('button');
+                btn.className = 'option-btn';
+                btn.innerText = opt;
+                btn.onclick = () => {
+                    if (i === q.c) {
+                        p1Step++;
+                        if (p1Step >= p1Questions.length) {
+                            gameState.p1Done = true;
+                            gameState.hasCard = true;
+                            document.getElementById('inv-list').innerText = "Tarjeta de Acceso";
+                            closePanels();
+                            showMsg("¡Correcto! Has obtenido la Tarjeta de Acceso.");
+                        } else showP1Question();
+                    } else {
+                        showMsg("Error de validación. Reiniciando terminal...");
+                        p1Step = 0;
+                        showP1Question();
+                    }
+                };
+                container.appendChild(btn);
+            });
+        }
+
+        // PUZZLE 2
+        let p2SelectedBranch = null;
+        let p2Slots = [null, null, null, null];
+
+        function startPuzzle2() {
+            document.getElementById('puzzle2').style.display = 'block';
+            const container = document.getElementById('p2-items');
+            container.innerHTML = '';
+            SINORE_DATA.branches.forEach(b => {
+                const btn = document.createElement('button');
+                btn.innerText = b;
+                btn.onclick = () => { p2SelectedBranch = b; showMsg("Rama seleccionada: " + b); };
+                container.appendChild(btn);
+            });
+        }
+
+        function placeItem(idx) {
+            if (!p2SelectedBranch) return;
+            p2Slots[idx] = p2SelectedBranch;
+            document.getElementById(`slot-${idx}`).innerText = p2SelectedBranch;
+            p2SelectedBranch = null;
+
+            if (p2Slots.every(s => s !== null)) {
+                // Verificar si todos están (el orden no importa tanto aquí mientras estén los 4)
+                const unique = new Set(p2Slots);
+                if (unique.size === 4) {
+                    gameState.p2Done = true;
+                    closePanels();
+                    showMsg("¡Jerarquía aceptada! Código de desbloqueo enviado a la puerta.");
+                } else {
+                    showMsg("Disciplinas duplicadas o incorrectas.");
+                }
+            }
+        }
+
+        // PUZZLE 3
+        let p3CurrentOrder = [];
+
+        function startPuzzle3() {
+            document.getElementById('puzzle3').style.display = 'block';
+            if (p3CurrentOrder.length === 0) {
+                p3CurrentOrder = [...SINORE_DATA.steps].sort(() => Math.random() - 0.5);
+            }
+            renderP3();
+        }
+
+        function renderP3() {
+            const container = document.getElementById('p3-list');
+            container.innerHTML = '';
+            p3CurrentOrder.forEach((step, i) => {
+                const div = document.createElement('div');
+                div.className = 'step-item';
+                div.innerText = `${i+1}. ${step}`;
+                div.onclick = () => swapP3(i);
+                container.appendChild(div);
+            });
+        }
+
+        let firstSwap = null;
+        function swapP3(idx) {
+            if (firstSwap === null) {
+                firstSwap = idx;
+                showMsg("Intercambiar: " + (idx + 1));
+            } else {
+                const temp = p3CurrentOrder[idx];
+                p3CurrentOrder[idx] = p3CurrentOrder[firstSwap];
+                p3CurrentOrder[firstSwap] = temp;
+                firstSwap = null;
+                renderP3();
+            }
+        }
+
+        function checkPuzzle3() {
+            const correct = JSON.stringify(p3CurrentOrder) === JSON.stringify(SINORE_DATA.steps);
+            if (correct) {
+                gameState.p3Done = true;
+                closePanels();
+                document.getElementById('win-screen').style.display = 'block';
+            } else {
+                showMsg("Secuencia incorrecta. Verifica el orden del SINORE.");
+            }
+        }
+
+        // --- SISTEMA ---
+
+        function startGame() {
+            document.getElementById('welcome-screen').style.display = 'none';
+            lockPointer();
+        }
+
+        function closePanels() {
+            document.querySelectorAll('.panel').forEach(p => p.style.display = 'none');
+            lockPointer();
+        }
+
+        function showMsg(txt) {
+            const m = document.getElementById('msg');
+            m.innerText = txt;
+            m.style.display = 'block';
+            setTimeout(() => m.style.display = 'none', 3000);
+        }
+
+        function lockPointer() {
+            document.body.requestPointerLock();
+            isLocked = true;
+        }
+
+        function unlockPointer() {
+            document.exitPointerLock();
+            isLocked = false;
+        }
+
+        document.addEventListener('pointerlockchange', () => {
+            isLocked = document.pointerLockElement === document.body;
+        });
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function onKeyDown(e) {
+            switch (e.code) {
+                case 'KeyW': moveForward = true; break;
+                case 'KeyS': moveBackward = true; break;
+                case 'KeyA': moveLeft = true; break;
+                case 'KeyD': moveRight = true; break;
+            }
+        }
+
+        function onKeyUp(e) {
+            switch (e.code) {
+                case 'KeyW': moveForward = false; break;
+                case 'KeyS': moveBackward = false; break;
+                case 'KeyA': moveLeft = false; break;
+                case 'KeyD': moveRight = false; break;
+            }
+        }
+
+        // Rotación de cámara
+        document.addEventListener('mousemove', (e) => {
+            if (!isLocked) return;
+            const eX = e.movementX || 0;
+            const eY = e.movementY || 0;
+            camera.rotation.y -= eX * 0.002;
+            camera.rotation.x -= eY * 0.002;
+            camera.rotation.x = Math.max(-Math.PI/2.5, Math.min(Math.PI/2.5, camera.rotation.x));
+            camera.rotation.order = 'YXZ';
+        });
+
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            if (isLocked) {
+                const delta = clock.getDelta();
+                const speed = 5 * delta;
+                const direction = new THREE.Vector3();
+                
+                // Movimiento relativo a la cámara
+                if (moveForward) {
+                    camera.getWorldDirection(direction);
+                    camera.position.addScaledVector(new THREE.Vector3(direction.x, 0, direction.z).normalize(), speed);
+                }
+                if (moveBackward) {
+                    camera.getWorldDirection(direction);
+                    camera.position.addScaledVector(new THREE.Vector3(direction.x, 0, direction.z).normalize(), -speed);
+                }
+                if (moveLeft) {
+                    camera.getWorldDirection(direction);
+                    direction.cross(camera.up);
+                    camera.position.addScaledVector(new THREE.Vector3(direction.x, 0, direction.z).normalize(), -speed);
+                }
+                if (moveRight) {
+                    camera.getWorldDirection(direction);
+                    direction.cross(camera.up);
+                    camera.position.addScaledVector(new THREE.Vector3(direction.x, 0, direction.z).normalize(), speed);
+                }
+
+                // Límites de la habitación
+                camera.position.x = Math.max(-4.5, Math.min(4.5, camera.position.x));
+                camera.position.z = Math.max(-7, Math.min(7, camera.position.z));
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        init();
+    </script>
+</body>
+</html>
